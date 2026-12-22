@@ -1,0 +1,58 @@
+## Descripción
+
+Un workflow consumidor que usa `runs-on: deploy-docker` falla al hacer
+`git pull` dentro de `DEPLOY_DIR/<proyecto>`:
+
+```
+Run if [ -d "$SOURCE_PATH" ]; then
+  if [ -d "$SOURCE_PATH" ]; then
+    git -C "$SOURCE_PATH" pull
+  else
+    git clone --branch main "git@github.com:${GITHUB_REPOSITORY}.git" "$SOURCE_PATH"
+  fi
+  shell: /usr/bin/bash -e {0}
+  env:
+    SSH_AUTH_SOCK: /tmp/ssh-lD3E1RTZIhta/agent.667
+    SSH_AGENT_PID: 668
+    SOURCE_PATH: ***
+error: cannot open '.git/FETCH_HEAD': Permission denied
+Error: Process completed with exit code 1.
+```
+
+## Diagnóstico
+
+No es el mismo fallo que el de la issue #3 ("dubious ownership"), ya
+resuelto con `git config --global --add safe.directory '*'` en la imagen.
+Ese `safe.directory` solo silencia la comprobación de seguridad de git
+sobre el propietario del directorio -- no concede permisos de escritura
+reales a nivel de filesystem.
+
+Aquí el error es un `Permission denied` real al escribir
+`.git/FETCH_HEAD`, lo que indica que ese fichero (o todo `.git/` dentro
+de `SOURCE_PATH`, subdirectorio de `DEPLOY_DIR`) pertenece en el host a
+un uid distinto del uid:gid 1001:1001 con el que corre `runner` dentro
+del contenedor de `deploy-docker-runner` -- probablemente porque ese
+directorio se clonó por primera vez con otro usuario (root u otro)
+antes de que este runner existiera, o por un checkout previo con otra
+identidad.
+
+A diferencia de `SECRETS_DIR`, cuyo `chown 1001:1001` sí está
+documentado en `README.md` ("Estado y secretos"), no existe ninguna
+documentación equivalente sobre la propiedad esperada de
+`DEPLOY_DIR/<proyecto>`.
+
+## Propuesta
+
+- Documentar en `README.md` (o `spec/runner-deploy-docker.md`) que
+  `DEPLOY_DIR/<proyecto>` debe pertenecer a uid:gid 1001:1001 antes de
+  que un workflow consumidor haga `git pull`/`git clone` ahí --
+  análogo al bloque de `chown` ya existente para `SECRETS_DIR`.
+- Evaluar si conviene alguna comprobación/aviso adicional (p.ej. en
+  `spec/runner-deploy-docker.md`, sección "Decisión de diseño"), o si
+  basta con la documentación operativa.
+
+## Referencia cruzada
+
+- Relacionado con la issue #3 (mismo runner, mismo tipo de síntoma --
+  fallo de git en `DEPLOY_DIR/<proyecto>` -- pero causa distinta:
+  permisos reales de filesystem, no "dubious ownership").

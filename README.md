@@ -19,6 +19,11 @@ persistir caché entre ejecuciones (volúmenes Docker) y se autentican de
 forma no interactiva y de larga duración (GitHub App + tokens de vida
 corta pedidos en cada arranque, no un PAT que caduque).
 
+Además de runners, levanta **recursos compartidos** para las
+aplicaciones que se despliegan en la misma máquina: un PostgreSQL y un
+almacenamiento compatible con S3 (Garage). Ver
+["Recursos compartidos"](#recursos-compartidos).
+
 El propio repo se autogestiona con uno de esos runners: ver
 ["Pipeline de issues dirigida por labels"](#pipeline-de-issues-dirigida-por-labels)
 más abajo.
@@ -29,7 +34,8 @@ más abajo.
 docker-compose.yml     # un servicio por runner, cada uno con su `profiles: [...]`
 .env / .env.example    # config de todo el proyecto
 <runner>/               # una carpeta por runner, con su propio Dockerfile + entrypoint.sh
-spec/                   # un fichero runner-<nombre>.md por runner, con el detalle de cada uno
+postgres/, garage/      # recursos compartidos: config y scripts de administración
+spec/                   # runner-<nombre>.md / resource-<nombre>.md, con el detalle de cada uno
 .github/
   workflows/            # workflows de este propio repo
   actions/              # composite actions reutilizadas por esos workflows
@@ -58,6 +64,15 @@ correspondiente:
   propio (servicio `claude-test-dind`, Docker-in-Docker), aislado del
   Docker del host y de lo que despliega `deploy-docker`. Detalle
   completo en [`spec/runner-claude-test.md`](spec/runner-claude-test.md).
+
+Y los recursos compartidos (ver más abajo):
+
+- [`postgres/`](postgres/) — PostgreSQL compartido, una base de datos +
+  rol por app. Detalle en
+  [`spec/resource-postgres.md`](spec/resource-postgres.md).
+- [`garage/`](garage/) — almacenamiento S3 (Garage), un bucket + clave
+  por app. Detalle en
+  [`spec/resource-garage.md`](spec/resource-garage.md).
 
 Al añadir un runner nuevo se crean tres cosas a la vez: la carpeta con su
 `Dockerfile`/`entrypoint.sh` (minimal para lo que ese workflow concreto
@@ -183,6 +198,52 @@ ese caso, aplicar `sudo chown -R 1001:1001 DEPLOY_DIR/<proyecto>` antes
 de que el pipeline consumidor use el runner (ver
 [`spec/runner-deploy-docker.md`](spec/runner-deploy-docker.md)).
 
+## Recursos compartidos
+
+Servicios para las aplicaciones desplegadas en este host (normalmente
+por `deploy-docker-runner`). Se activan como cualquier otro servicio,
+añadiendo su profile a `COMPOSE_PROFILES` (`postgres`, `garage`).
+
+| Recurso    | Host (en la red `gallegovela-shared`) | Puerto en el host (solo `127.0.0.1`) |
+| ---------- | ------------------------------------- | ------------------------------------ |
+| PostgreSQL | `shared-postgres:5432`                | `POSTGRES_HOST_PORT` (5432)          |
+| S3 Garage  | `http://shared-garage:3900`           | `GARAGE_S3_HOST_PORT` (3900)         |
+
+Secretos previos al primer arranque, en `$SECRETS_DIR`:
+
+```
+sudo sh -c 'openssl rand -hex 24 > /etc/github-selfhosted-runners/secrets/postgres-password'
+sudo sh -c 'openssl rand -hex 32 > /etc/github-selfhosted-runners/secrets/garage-rpc-secret'
+sudo chmod 600 /etc/github-selfhosted-runners/secrets/postgres-password \
+               /etc/github-selfhosted-runners/secrets/garage-rpc-secret
+```
+
+Tras el primer `docker compose up -d`, una sola vez:
+
+```
+garage/init-layout.sh 100G     # asigna capacidad al nodo de Garage
+```
+
+Para dar de alta una app (desde la raíz del repo; imprimen las
+credenciales una vez, para copiarlas al `.env` de la app):
+
+```
+postgres/create-app-db.sh mi_app
+garage/create-app-bucket.sh mi-app
+```
+
+En el `docker-compose.yml` de la app:
+
+```yaml
+services:
+  web:
+    networks: [default, shared]
+networks:
+  shared:
+    external: true
+    name: gallegovela-shared
+```
+
 ## Pipeline de issues dirigida por labels
 
 Este repo se gestiona a sí mismo con una pipeline de issues por labels
@@ -210,12 +271,15 @@ de esta pipeline y de las convenciones de runners en [`CLAUDE.md`](CLAUDE.md).
 
 - [`CLAUDE.md`](CLAUDE.md) — convenciones del proyecto: estructura,
   cómo añadir/modificar runners, y cómo funciona la pipeline de issues.
-- [`spec/`](spec/) — un fichero `runner-<nombre>.md` por runner, con el
-  detalle específico de cada uno (imagen, autenticación, secretos,
-  variables de entorno).
+- [`spec/`](spec/) — un fichero `runner-<nombre>.md` por runner y
+  `resource-<nombre>.md` por recurso compartido, con el detalle
+  específico de cada uno (imagen, autenticación, secretos, variables de
+  entorno).
 
 ## TODO
 
 - Automatizar el despliegue de los contenedores en la VM (docker compose
   o similar).
 - Añadir el resto de runners a medida que se necesiten nuevos workflows.
+- Backups automáticos de los recursos compartidos (`postgres-data`,
+  `garage-meta` + `garage-data`).

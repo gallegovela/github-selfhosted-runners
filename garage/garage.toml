@@ -1,0 +1,32 @@
+# Garage config for the shared S3 service (see spec/resource-garage.md).
+# Mounted read-only at /etc/garage.toml, the default path, so the
+# `/garage` CLI inside the container finds it without --config.
+#
+# No secret lives here: rpc_secret is read from
+# GARAGE_RPC_SECRET_FILE, set in docker-compose.yml and pointing at a
+# file mounted from $SECRETS_DIR.
+
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+# Periodic snapshots of the metadata DB, so a corrupted LMDB file
+# (e.g. after an unclean shutdown) can be restored.
+metadata_auto_snapshot_interval = "6h"
+
+# Single node: every object is stored once. Garage cannot replicate
+# within one machine; durability depends on host-level backups of the
+# data volume.
+replication_factor = 1
+
+# RPC is used by the node itself and by the `/garage` CLI run through
+# `docker compose exec`. Not published outside the container.
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+api_bind_addr = "[::]:3900"
+# Clients must use this region name when signing requests.
+s3_region = "garage"
+# Enables vhost-style bucket addressing (<bucket>.<root_domain>) as
+# well as path-style. Path-style is what apps should use by default.
+root_domain = ".s3.garage.localhost"

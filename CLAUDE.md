@@ -17,6 +17,12 @@ Los runners se registran contra la organización (no contra un repo
 concreto), así que pueden atender workflows de cualquier repo de
 `gallegovela` que los reclame por label (`runs-on: <label>`).
 
+Además de runners, el mismo `docker-compose.yml` levanta **recursos
+compartidos**: servicios (no runners) disponibles para todas las
+aplicaciones que se despliegan en esta máquina -- hoy un PostgreSQL
+(`postgres`) y un almacenamiento S3 (`garage`). Ver "Recursos
+compartidos" más abajo.
+
 Detalles completos de arranque, `.env`, `COMPOSE_PROFILES` y gestión de
 secretos: ver `README.md`. Este fichero (`CLAUDE.md`) documenta
 convenciones de trabajo en el repo, no el "cómo arrancarlo".
@@ -24,12 +30,14 @@ convenciones de trabajo en el repo, no el "cómo arrancarlo".
 ## Estructura del repositorio
 
 ```
-docker-compose.yml     # un servicio por runner, cada uno con su `profiles: [...]`
-.env / .env.example    # config de todo el proyecto (COMPOSE_PROFILES, SECRETS_DIR, vars por runner)
+docker-compose.yml     # un servicio por runner o recurso, cada uno con su `profiles: [...]`
+.env / .env.example    # config de todo el proyecto (COMPOSE_PROFILES, SECRETS_DIR, vars por servicio)
 <runner>/              # una carpeta por runner (p.ej. claude/)
   Dockerfile
   entrypoint.sh
-spec/                  # un fichero `runner-<nombre>.md` por cada runner, ver más abajo
+<recurso>/             # una carpeta por recurso compartido (p.ej. postgres/, garage/)
+  ...                  # config y scripts de administración; sin Dockerfile si basta la imagen oficial
+spec/                  # `runner-<nombre>.md` por runner y `resource-<nombre>.md` por recurso
 .github/
   workflows/            # workflows de este propio repo (p.ej. issue-pipeline.yml)
   actions/              # composite actions reutilizadas por esos workflows
@@ -70,6 +78,42 @@ Qué va en `CLAUDE.md` (este fichero) frente a qué va en cada
   imagen base, paquetes instalados, flujo de registro/autenticación
   concreto, variables de entorno que requiere, volúmenes/secretos que
   monta, y el porqué de sus decisiones particulares.
+
+## Recursos compartidos
+
+Un recurso compartido es un servicio de infraestructura (base de datos,
+almacenamiento de objetos...) que no ejecuta workflows, sino que lo
+consumen las aplicaciones desplegadas en el host (normalmente por
+`deploy-docker`). Sigue la misma regla de tres partes que los runners,
+con estas diferencias:
+
+1. Carpeta `<recurso>/` con lo que necesite: configuración montada en
+   el contenedor y scripts de administración (alta de una app, puesta
+   en marcha). Si la imagen oficial basta, **no** se crea `Dockerfile`
+   -- se usa esa imagen con la versión fijada por variable en `.env`.
+2. Servicio en `docker-compose.yml` con `profiles: ["<recurso>"]`,
+   `container_name: shared-<recurso>` y conectado a la red `shared`
+   (nombre fijo `gallegovela-shared`). Los puertos que se publiquen en
+   el host van solo a `127.0.0.1`.
+3. `spec/resource-<recurso>.md`, con el mismo nivel de detalle que los
+   de runners (imagen, configuración, secretos, volúmenes, decisiones).
+
+Convenciones comunes a todos los recursos:
+
+- **Acceso por red, no por puerto**: una app se une a la red externa
+  `gallegovela-shared` en su propio compose y usa el host
+  `shared-<recurso>`. El prefijo `shared-` evita choques con servicios
+  homónimos del compose de la app.
+- **Aislamiento por credencial**: cada app tiene su propia credencial
+  limitada a sus propios datos (rol + base de datos en Postgres, clave
+  + bucket en Garage). Ninguna app usa la credencial de administración.
+- **Alta manual por script** (`<recurso>/create-app-*.sh`), lanzado por
+  un operador desde la raíz del repo: imprime las credenciales de la app
+  una sola vez, para copiarlas a la configuración de esa app. No se
+  guardan en este repo ni se automatizan en el deploy, para no dar a
+  `deploy-docker-runner` credenciales de administración.
+- Los secretos de administración (contraseña de superusuario, secretos
+  internos) van en `SECRETS_DIR`, igual que los de los runners.
 
 ## Pipeline de issues dirigida por labels
 
@@ -122,8 +166,8 @@ el paso correspondiente.
 ## Filosofía de secretos y estado
 
 Nada sensible se hornea en ninguna imagen. Todo secreto (claves privadas
-de GitHub App, claves SSH) se monta como volumen en tiempo de ejecución
-desde `SECRETS_DIR`, una ruta del sistema fuera del repo. Ver la sección
+de GitHub App, contraseñas y secretos de los recursos compartidos) se
+monta como volumen en tiempo de ejecución desde `SECRETS_DIR`, una ruta del sistema fuera del repo. Ver la sección
 "Estado y secretos" del `README.md` para el detalle operativo (permisos,
 uid/gid, por qué no usar un símlink a una clave personal).
 

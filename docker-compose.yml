@@ -128,13 +128,89 @@ services:
     networks:
       - claude-test
 
+  # ---------------------------------------------------------------------
+  # Shared resources: services (not runners) available to every app
+  # deployed on this host. Apps reach them by joining the external
+  # network `gallegovela-shared` -- see spec/resource-*.md.
+  # ---------------------------------------------------------------------
+
+  # PostgreSQL server shared by all apps, one database + role per app
+  # (postgres/create-app-db.sh). See spec/resource-postgres.md.
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:${POSTGRES_VERSION:-18}
+    # Also the hostname apps use on the shared network: distinctive, so
+    # it can't clash with a `postgres` service of an app's own compose.
+    container_name: shared-postgres
+    restart: unless-stopped
+    # Lets Postgres finish a clean shutdown (checkpoint) instead of
+    # being killed after compose's default 10s.
+    stop_grace_period: 60s
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    volumes:
+      - ${SECRETS_DIR:-/etc/github-selfhosted-runners/secrets}/postgres-password:/run/secrets/postgres-password:ro
+      # Postgres >= 18 images keep PGDATA under a per-version subdir of
+      # /var/lib/postgresql, so that's the path to mount (not .../data).
+      - postgres-data:/var/lib/postgresql
+    ports:
+      # Loopback only: for admin tools on the host / SSH tunnels. Apps
+      # use the shared network, not this port.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shared
+
+  # S3-compatible object storage shared by all apps (Garage, single
+  # node), one bucket + access key per app (garage/create-app-bucket.sh).
+  # See spec/resource-garage.md.
+  garage:
+    profiles: ["garage"]
+    image: dxflrs/garage:${GARAGE_VERSION:-v2.5.0}
+    container_name: shared-garage
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET_FILE: /run/secrets/garage-rpc-secret
+    volumes:
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - ${SECRETS_DIR:-/etc/github-selfhosted-runners/secrets}/garage-rpc-secret:/run/secrets/garage-rpc-secret:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    ports:
+      # S3 API on loopback only: a reverse proxy on the host can expose
+      # it publicly (e.g. for presigned URLs used by browsers). RPC
+      # (3901) is never published.
+      - "127.0.0.1:${GARAGE_S3_HOST_PORT:-3900}:3900"
+    healthcheck:
+      # The image is FROM scratch: the garage binary is the only tool.
+      test: ["CMD", "/garage", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - shared
+
 networks:
   # Private to the claude-test pair: the unauthenticated dind API on
   # :2375 is never reachable from other runners.
   claude-test:
+  # Network the shared resources live on. Fixed name (no compose project
+  # prefix) so apps can declare it as `external: true, name:
+  # gallegovela-shared` in their own compose files.
+  shared:
+    name: gallegovela-shared
 
 volumes:
   runner-work:
   runner-work-deploy-docker:
   runner-work-claude-test:
   claude-test-dind-data:
+  postgres-data:
+  garage-meta:
+  garage-data:
