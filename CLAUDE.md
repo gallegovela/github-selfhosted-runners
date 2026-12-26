@@ -93,7 +93,7 @@ con estas diferencias:
    -- se usa esa imagen con la versión fijada por variable en `.env`.
 2. Servicio en `docker-compose.yml` con `profiles: ["<recurso>"]`,
    `container_name: shared-<recurso>` y conectado a la red `shared`
-   (nombre fijo `gallegovela-shared`). Los puertos que se publiquen en
+   (nombre fijo `gvinfra`). Los puertos que se publiquen en
    el host van solo a `127.0.0.1`.
 3. `spec/resource-<recurso>.md`, con el mismo nivel de detalle que los
    de runners (imagen, configuración, secretos, volúmenes, decisiones).
@@ -101,7 +101,7 @@ con estas diferencias:
 Convenciones comunes a todos los recursos:
 
 - **Acceso por red, no por puerto**: una app se une a la red externa
-  `gallegovela-shared` en su propio compose y usa el host
+  `gvinfra` en su propio compose y usa el host
   `shared-<recurso>`. El prefijo `shared-` evita choques con servicios
   homónimos del compose de la app.
 - **Aislamiento por credencial**: cada app tiene su propia credencial

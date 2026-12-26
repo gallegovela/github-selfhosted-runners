@@ -48,10 +48,10 @@ defecto, así el CLI dentro del contenedor la encuentra sin
 - Sin sección `[admin]`: la API de administración HTTP no se usa; toda
   la administración va por el CLI (RPC interno).
 
-## Acceso desde las apps: red `gallegovela-shared`
+## Acceso desde las apps: red `gvinfra`
 
 Misma red que `postgres` (ver `spec/resource-postgres.md`): la app
-declara `gallegovela-shared` como red externa y usa el endpoint
+declara `gvinfra` como red externa y usa el endpoint
 `http://shared-garage:3900`, en estilo *path* (`S3_FORCE_PATH_STYLE` /
 `forcePathStyle: true` en los SDK).
 

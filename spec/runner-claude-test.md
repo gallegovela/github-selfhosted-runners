@@ -48,7 +48,7 @@ parar y mismo `stop_grace_period: 30s`.
 - `docker:<versión>-dind` con `privileged: true` (dockerd no arranca sin
   él). La versión mayor se fija con `CLAUDE_TEST_DIND_VERSION`.
 - `DOCKER_TLS_CERTDIR=""`: escucha en `tcp://0.0.0.0:2375` **sin TLS ni
-  autenticación**. Por eso los dos servicios comparten una red propia,
+  autenticación**. Por eso los dos servicios comparten una red privada,
   `claude-test`, a la que no se conecta ningún otro servicio, y el
   puerto no se publica en el host.
 - `/var/lib/docker` en el volumen `claude-test-dind-data`: las capas de
@@ -62,6 +62,22 @@ parar y mismo `stop_grace_period: 30s`.
 El runner pasa su entorno a cada job, así que cualquier `docker` o
 `docker compose` de un workflow usa este daemon sin configuración
 adicional en el workflow.
+
+## Redes
+
+`claude-test-runner` está en `claude-test` (para hablar con el DinD) y en
+`gvinfra` (clave `shared` en `docker-compose.yml`), donde alcanza por
+nombre los recursos compartidos (`shared-postgres:5432`,
+`shared-garage:3900`) y las apps conectadas a esa red.
+
+`claude-test-dind` **no** se conecta a `gvinfra`: expondría su API sin
+autenticación (root en un contenedor privilegiado) a todas las apps. Por
+eso los contenedores de prueba que corren dentro del DinD no resuelven
+los nombres de `gvinfra`; solo los steps que corren en el propio runner.
+
+Contrapartida: los agentes de estas etapas tienen alcance de red a los
+servicios desplegados. Lo que los protege es la credencial de cada uno,
+así que no debe haber servicios sin autenticación en `gvinfra`.
 
 ## Decisión de diseño: DinD y no el socket del host
 

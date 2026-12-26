@@ -31,9 +31,9 @@ la 18 la imagen guarda `PGDATA` en `/var/lib/postgresql/<versión>/docker`,
 por eso el volumen se monta en `/var/lib/postgresql` (no en
 `.../data`, como en versiones anteriores).
 
-## Acceso desde las apps: red `gallegovela-shared`
+## Acceso desde las apps: red `gvinfra`
 
-El servicio está en la red Docker `gallegovela-shared` (nombre fijo, sin
+El servicio está en la red Docker `gvinfra` (nombre fijo, sin
 el prefijo de proyecto de compose). Una app se conecta declarándola como
 red externa en su propio `docker-compose.yml`:
 
@@ -45,7 +45,7 @@ services:
 networks:
   shared:
     external: true
-    name: gallegovela-shared
+    name: gvinfra
 ```
 
 y usa el host `shared-postgres`, puerto `5432`. El nombre del

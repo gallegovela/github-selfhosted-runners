@@ -204,7 +204,7 @@ Servicios para las aplicaciones desplegadas en este host (normalmente
 por `deploy-docker-runner`). Se activan como cualquier otro servicio,
 añadiendo su profile a `COMPOSE_PROFILES` (`postgres`, `garage`).
 
-| Recurso    | Host (en la red `gallegovela-shared`) | Puerto en el host (solo `127.0.0.1`) |
+| Recurso    | Host (en la red `gvinfra`) | Puerto en el host (solo `127.0.0.1`) |
 | ---------- | ------------------------------------- | ------------------------------------ |
 | PostgreSQL | `shared-postgres:5432`                | `POSTGRES_HOST_PORT` (5432)          |
 | S3 Garage  | `http://shared-garage:3900`           | `GARAGE_S3_HOST_PORT` (3900)         |
@@ -241,7 +241,7 @@ services:
 networks:
   shared:
     external: true
-    name: gallegovela-shared
+    name: gvinfra
 ```
 
 ## Pipeline de issues dirigida por labels

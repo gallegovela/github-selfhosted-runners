@@ -29,6 +29,10 @@ services:
       # Runner work directory, so the tool/checkout cache isn't lost
       # on every container recreation.
       - runner-work:/home/runner/actions-runner/_work
+    networks:
+      - default
+      # gvinfra: shared resources and apps, by container name.
+      - shared
 
   deploy-docker-runner:
     profiles: ["deploy-docker"]
@@ -71,6 +75,10 @@ services:
       # spec/runner-deploy-docker.md.
       - ${DEPLOY_DIR:?DEPLOY_DIR is required}:${DEPLOY_DIR:?DEPLOY_DIR is required}
       - runner-work-deploy-docker:/home/runner/actions-runner/_work
+    networks:
+      - default
+      # gvinfra: shared resources and apps, by container name.
+      - shared
 
   # Runner for pipeline stages that build and test a branch in
   # containers (runs-on: ionos-l1-test). Same as claude-runner plus the
@@ -99,6 +107,9 @@ services:
       - runner-work-claude-test:/home/runner/actions-runner/_work
     networks:
       - claude-test
+      # gvinfra. Only the runner joins it, never the dind sidecar: its
+      # unauthenticated API must stay private.
+      - shared
     depends_on:
       - claude-test-dind
 
@@ -131,7 +142,7 @@ services:
   # ---------------------------------------------------------------------
   # Shared resources: services (not runners) available to every app
   # deployed on this host. Apps reach them by joining the external
-  # network `gallegovela-shared` -- see spec/resource-*.md.
+  # network `gvinfra` -- see spec/resource-*.md.
   # ---------------------------------------------------------------------
 
   # PostgreSQL server shared by all apps, one database + role per app
@@ -201,8 +212,8 @@ networks:
   # :2375 is never reachable from other runners.
   claude-test:
   # Network the shared resources live on. Fixed name (no compose project
-  # prefix) so apps can declare it as `external: true, name: gvinfra` in their own compose files.
-  # gvinfra` in their own compose files.
+  # prefix) so apps can declare it as `external: true, name: gvinfra` in
+  # their own compose files.
   shared:
     name: gvinfra
 

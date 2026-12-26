@@ -127,6 +127,14 @@ Además, un volumen nombrado `runner-work` se monta en
 `actions-runner/_work`, para que la caché de checkout/tools no se pierda
 en cada recreación del contenedor.
 
+## Redes
+
+Está en la red por defecto del compose y en `gvinfra` (clave `shared` en
+`docker-compose.yml`), así que los steps de un job alcanzan por nombre de
+contenedor los recursos compartidos (`shared-postgres:5432`,
+`shared-garage:3900`) y las apps conectadas a esa red. Solo da acceso de
+red: las credenciales las aporta cada workflow.
+
 ## Referencia cruzada
 
 - Workflow que consume este runner: `.github/workflows/issue-pipeline.yml`.

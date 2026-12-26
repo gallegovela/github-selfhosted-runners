@@ -161,6 +161,17 @@ Fijada por el propio `docker-compose.yml` (no configurable por `.env`):
   `git pull`/`git clone` ahí -- ver las instrucciones operativas en
   `README.md`, sección "Estado y secretos".
 
+## Redes
+
+Está en la red por defecto del compose y en `gvinfra` (clave `shared` en
+`docker-compose.yml`), así que los steps de un job alcanzan por nombre de
+contenedor los recursos compartidos (`shared-postgres:5432`,
+`shared-garage:3900`) y las apps conectadas a esa red. Solo da acceso de
+red: las credenciales las aporta cada workflow.
+
+Los contenedores que despliega no heredan estas redes: cada app debe
+declarar `gvinfra` como red externa en su propio compose.
+
 ## Decisión de diseño: Docker-outside-of-Docker y flujo de despliegue
 
 - **DooD, no DinD**: se eligió montar el socket del host en vez de correr
