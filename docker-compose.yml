@@ -28,7 +28,7 @@ services:
       RUNNER_LABELS: ${RUNNER_LABELS:?RUNNER_LABELS is required}
       # The runner passes its environment on to every job, so the docker
       # CLI in workflow steps talks to the sidecar, never to the host.
-      DOCKER_HOST: tcp://claude-dind:2375
+      DOCKER_HOST: unix:///run/claude-dind/docker.sock
     volumes:
       # Secrets: never baked into the image (see claude/Dockerfile), and
       # kept outside the repo checkout entirely -- SECRETS_DIR (set in
@@ -37,15 +37,15 @@ services:
       # Runner work directory, so the tool/checkout cache isn't lost
       # on every container recreation.
       - runner-work:/home/runner/actions-runner/_work
+      # The sidecar's API socket (not the host's).
+      - claude-dind-run:/run/claude-dind
     networks:
       - default
-      - claude-dind
-      # gvinfra: shared resources and apps, by container name. Only the
-      # runner joins it, never the dind sidecar: its unauthenticated API
-      # must stay private.
+      # gvinfra: shared resources and apps, by container name.
       - gvinfra
     depends_on:
-      - claude-dind
+      claude-dind:
+        condition: service_healthy
 
   deploy-docker-runner:
     profiles: ["deploy-docker"]
@@ -94,9 +94,10 @@ services:
       - gvinfra
 
   # Docker-in-Docker daemon used only by claude-runner. Privileged
-  # (dockerd needs it), plain TCP without TLS, reachable only on the
-  # private `claude-dind` network below -- no published port, no other
-  # service attached. See spec/runner-claude.md for the trade-offs.
+  # (dockerd needs it). Its API has no authentication, so it listens only
+  # on a unix socket shared with the runner through a volume, never on
+  # TCP: that's what makes it safe to join gvinfra, which the containers
+  # it runs need to reach postgres/garage. See spec/runner-claude.md.
   claude-dind:
     profiles: ["claude"]
     image: docker:${CLAUDE_DIND_VERSION:-28}-dind
@@ -107,20 +108,38 @@ services:
     # build can't starve what else runs on the host.
     mem_limit: ${CLAUDE_DIND_MEMORY:-2g}
     environment:
-      # Empty: the image's entrypoint then listens on tcp://0.0.0.0:2375
-      # without TLS (plus its local unix socket) and adds --tls=false
-      # itself, which recent dockerd versions require for plain TCP.
-      DOCKER_TLS_CERTDIR: ""
+      # For the docker CLI inside this container (healthcheck, docker exec).
+      DOCKER_HOST: unix:///run/claude-dind/docker.sock
     command:
+      # Starting with `dockerd` keeps the image's entrypoint from adding
+      # its default --host=tcp://0.0.0.0:2375.
+      - dockerd
+      - --host=unix:///run/claude-dind/docker.sock
+      # gid of the `runner` user in claude/Dockerfile.
+      - --group=1001
       # Containers inside DinD inherit the outer network's MTU; a lower
       # value avoids stalled image pulls on hosts with MTU < 1500.
       - --mtu=${CLAUDE_DIND_MTU:-1500}
+      # Replaces the resolver options inherited from this container, which
+      # include ndots:0; with an explicit ndots, dockerd won't forward
+      # dotless names, so shared-postgres & co. wouldn't resolve inside.
+      - --dns-opt=edns0
+    healthcheck:
+      # Also (re)creates a network named gvinfra inside this daemon, so a
+      # compose file declaring it as external works here unchanged. It's a
+      # plain bridge: names it doesn't know are resolved, and traffic
+      # routed, through the real gvinfra this container is on.
+      test: ["CMD-SHELL", "docker network inspect gvinfra >/dev/null 2>&1 || docker network create gvinfra"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     volumes:
       # Image layers and build cache, so images rebuild fast across runs
       # and container recreations.
       - claude-dind-data:/var/lib/docker
+      - claude-dind-run:/run/claude-dind
     networks:
-      - claude-dind
+      - gvinfra
 
   # ---------------------------------------------------------------------
   # Shared resources: services (not runners) available to every app
@@ -191,9 +210,6 @@ services:
       - gvinfra
 
 networks:
-  # Private to the claude-runner/claude-dind pair: the unauthenticated dind API on
-  # :2375 is never reachable from other runners.
-  claude-dind:
   # Network the shared resources live on. Fixed name (no compose project
   # prefix) so apps can declare it as `external: true, name: gvinfra` in
   # their own compose files.
@@ -206,6 +222,7 @@ volumes:
   runner-work:
   runner-work-deploy-docker:
   claude-dind-data:
+  claude-dind-run:
   postgres-data:
   garage-meta:
   garage-data:

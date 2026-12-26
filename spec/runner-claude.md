@@ -44,8 +44,9 @@ No lleva Python ni Node: Node lo instalan los workflows con
   desde el repositorio APT oficial de Docker. El plugin de Compose tiene
   que ser 2.24.4 o posterior, porque los entornos de prueba de los
   consumidores usan `ports: !reset []`. **Sin `dockerd` y sin el socket
-  del host**: el cliente habla con `claude-dind` por TCP (`DOCKER_HOST`),
-  así que `runner` tampoco necesita el grupo `docker`.
+  del host**: el cliente habla con `claude-dind` por un socket propio
+  (`DOCKER_HOST`) que pertenece al gid 1001, así que `runner` tampoco
+  necesita el grupo `docker`.
 - El binario del runner de GitHub Actions (`actions-runner`) se descarga
   fijado por versión y verificado por `sha256sum` (`RUNNER_VERSION`,
   `RUNNER_SHA256`, `RUNNER_ARCH` como `ARG` en el Dockerfile).
@@ -126,7 +127,7 @@ Fijada por el propio `docker-compose.yml` (no configurable por `.env`):
 
 - `GITHUB_APP_PRIVATE_KEY_PATH=/home/runner/secrets/github-app-private-key.pem`
   (ruta *dentro* del contenedor donde se monta el `.pem`).
-- `DOCKER_HOST=tcp://claude-dind:2375`
+- `DOCKER_HOST=unix:///run/claude-dind/docker.sock`
 
 ## Secretos y volúmenes
 
@@ -151,7 +152,8 @@ issues dirigida por labels" en `CLAUDE.md`.
 Además, un volumen nombrado `runner-work` se monta en
 `actions-runner/_work`, para que la caché de checkout/tools no se pierda
 en cada recreación del contenedor, y `claude-dind-data` en
-`/var/lib/docker` del contenedor DinD.
+`/var/lib/docker` del contenedor DinD. `claude-dind-run` lleva el socket
+del DinD y se monta en los dos contenedores.
 
 ## Docker-in-Docker (`claude-dind`)
 
@@ -163,10 +165,11 @@ en cada recreación del contenedor, y `claude-dind-data` en
   mismo servidor; si se supera, muere un proceso de dentro del DinD y
   falla el job. No limita lo que corre en el propio `claude-runner`
   (la CLI de `claude`, o Node instalado por un workflow).
-- `DOCKER_TLS_CERTDIR=""`: escucha en `tcp://0.0.0.0:2375` **sin TLS ni
-  autenticación**. Por eso comparte con el runner una red privada,
-  `claude-dind`, a la que no se conecta ningún otro servicio, y el puerto
-  no se publica en el host.
+- **API solo por socket unix** (`/run/claude-dind/docker.sock`, en el
+  volumen `claude-dind-run`), sin puerto TCP. Esa API no tiene
+  autenticación y equivale a root en un contenedor privilegiado: solo la
+  alcanza quien monta el volumen, es decir, el runner. No añadir un
+  `--host=tcp://...`: quedaría abierta a todo `gvinfra`.
 - `/var/lib/docker` en el volumen `claude-dind-data`: las capas de imagen
   y la caché de build sobreviven entre ejecuciones y recreaciones.
 - `--mtu` (`CLAUDE_DIND_MTU`, 1500 por defecto): si la red del servidor
@@ -179,21 +182,34 @@ adicional.
 
 ## Redes
 
-`claude-runner` está en la red por defecto del compose, en `claude-dind`
-(para hablar con el DinD) y en `gvinfra` (clave `gvinfra` en
-`docker-compose.yml`), donde alcanza por nombre los recursos compartidos
-(`shared-postgres:5432`, `shared-garage:3900`) y las apps conectadas a
-esa red. Solo da acceso de red: las credenciales las aporta cada
-workflow.
+`claude-runner` está en la red por defecto del compose y en `gvinfra`, y
+`claude-dind` en `gvinfra`. Tanto los steps del runner como los
+contenedores que corren **dentro** del DinD alcanzan los recursos
+compartidos (`shared-postgres:5432`, `shared-garage:3900`) y las apps
+conectadas a esa red. Solo da acceso de red: las credenciales las aporta
+cada workflow.
 
-`claude-dind` **no** se conecta a `gvinfra`: expondría su API sin
-autenticación (root en un contenedor privilegiado) a todas las apps. Por
-eso los contenedores que corren dentro del DinD no resuelven los nombres
-de `gvinfra`; solo los steps que corren en el propio runner.
+Dentro del DinD existe además una red llamada `gvinfra` (la crea el
+healthcheck, también si un `prune` la borra). No es la del host, sino un
+bridge propio que sale hacia ella; sirve para que un compose que la
+declare como `external: true` funcione aquí sin cambios. Detalles:
 
-Contrapartida: los agentes tienen alcance de red a los servicios
+- Los nombres se resuelven en esa red y en cualquier otra creada por un
+  compose, pero no en la red `bridge` por defecto (un `docker run` sin
+  `--network`, o los `RUN` de un `docker build`).
+- `--dns-opt=edns0` es lo que hace que se resuelvan: sin él, dockerd
+  hereda `ndots:0` del `resolv.conf` de `claude-dind` y no reenvía los
+  nombres sin punto, como `shared-postgres`.
+- La conexión es de salida: las apps del host no ven por nombre los
+  contenedores del DinD, aunque sí los puertos que estos publiquen, en
+  `claude-dind:<puerto>`.
+- Es la `gvinfra` del servidor donde corre el job. En uno sin los
+  profiles `postgres` y `garage`, esos servicios no existen.
+
+Contrapartida: los agentes y el código de la rama en pruebas tienen alcance de red a los servicios
 desplegados. Lo que los protege es la credencial de cada uno, así que no
-debe haber servicios sin autenticación en `gvinfra`.
+debe haber servicios sin autenticación en `gvinfra`, y las pruebas deben
+usar una credencial propia, nunca la de una app desplegada.
 
 ## Decisión de diseño: DinD y no el socket del host
 

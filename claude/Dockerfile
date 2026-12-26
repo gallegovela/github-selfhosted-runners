@@ -5,8 +5,8 @@
 # -- see spec/runner-claude.md.
 #
 # Carries the docker CLI but no dockerd and no host socket: the CLI talks
-# to the `claude-dind` sidecar (Docker-in-Docker) through DOCKER_HOST, set
-# in docker-compose.yml, isolated from the host's dockerd and from
+# to the `claude-dind` sidecar (Docker-in-Docker) through DOCKER_HOST (a
+# unix socket on a shared volume), set in docker-compose.yml, isolated from the host's dockerd and from
 # whatever the deploy-docker runner has deployed there.
 #
 # State that must come in as a volume, never baked into this image:
@@ -48,7 +48,7 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
 # docker CLI + buildx + compose plugin from Docker's own official apt repo
 # (same source as deploy-docker/Dockerfile). The compose plugin must be
 # >= 2.24.4: consumer test stacks use `ports: !reset []`. No `docker`
-# group needed: the daemon is reached over TCP, not through a socket.
+# group needed: the sidecar gives its socket to gid 1001 (`runner`).
 RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
     && chmod a+r /etc/apt/keyrings/docker.asc \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
