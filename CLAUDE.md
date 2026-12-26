@@ -79,6 +79,14 @@ Qué va en `CLAUDE.md` (este fichero) frente a qué va en cada
   concreto, variables de entorno que requiere, volúmenes/secretos que
   monta, y el porqué de sus decisiones particulares.
 
+**Un runner, varios servidores.** El repo se despliega en más de un
+servidor con las mismas imágenes; el papel de cada uno (desarrollo y
+compilación, pruebas...) lo deciden su `COMPOSE_PROFILES` y los
+`RUNNER_NAME`/`RUNNER_LABELS` de su `.env`. No se crea un runner nuevo
+solo para cambiar de label o de servidor. Los nombres deben ser únicos en
+la organización: el registro usa `--replace`, así que dos runners con el
+mismo nombre se quitan el registro.
+
 ## Recursos compartidos
 
 Un recurso compartido es un servicio de infraestructura (base de datos,
@@ -120,8 +128,8 @@ Convenciones comunes a todos los recursos:
 Este repo se gestiona (o está preparado para gestionarse) a sí mismo con
 una pipeline de issues por labels, definida en
 `.github/workflows/issue-pipeline.yml` y que corre sobre el runner
-`claude` de este mismo proyecto (label `ionosL1` / `runs-on:
-ionos-l1-claude`) -- es decir, el propio repo se apoya en la
+`claude` de este mismo proyecto, en el servidor cuyo label es
+`ionos-l1-claude` (`runs-on: ionos-l1-claude`) -- es decir, el propio repo se apoya en la
 infraestructura que define, no en runners alojados por GitHub.
 
 Cada etapa se dispara al añadir un label al issue, o al comentar en un
@@ -173,7 +181,7 @@ uid/gid, por qué no usar un símlink a una clave personal).
 
 Dos runners tocan Docker, de dos formas distintas y a propósito:
 `deploy-docker` usa el Docker del host a través de su socket, porque lo
-que despliega tiene que sobrevivirle; `claude-test` usa un Docker propio
-(contenedor `claude-test-dind`, Docker-in-Docker), porque lo que levanta
-son entornos de prueba efímeros que no deben poder tocar lo desplegado.
+que despliega tiene que sobrevivirle; `claude` usa un Docker propio
+(contenedor `claude-dind`, Docker-in-Docker), porque lo que levanta
+son compilaciones y entornos de prueba efímeros que no deben poder tocar lo desplegado.
 El porqué de cada uno está en su `spec/runner-*.md`.

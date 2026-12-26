@@ -1,4 +1,7 @@
 services:
+  # Runs Claude and builds/tests branches in containers, through its own
+  # Docker-in-Docker sidecar (claude-dind, below). Same on every server;
+  # RUNNER_NAME/RUNNER_LABELS decide its role -- see spec/runner-claude.md.
   claude-runner:
     # `profiles` gates whether this service starts on a plain
     # `docker compose up`; toggle it via COMPOSE_PROFILES in .env
@@ -19,8 +22,13 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID:?GITHUB_APP_ID is required}
       GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:?GITHUB_APP_INSTALLATION_ID is required}
       GITHUB_APP_PRIVATE_KEY_PATH: /home/runner/secrets/github-app-private-key.pem
-      RUNNER_NAME: ${RUNNER_NAME:-claude-runner-1}
-      RUNNER_LABELS: ${RUNNER_LABELS:-ionosL1}
+      # No defaults: the name must be unique per server (registration
+      # uses --replace) and the labels decide which jobs it takes.
+      RUNNER_NAME: ${RUNNER_NAME:?RUNNER_NAME is required}
+      RUNNER_LABELS: ${RUNNER_LABELS:?RUNNER_LABELS is required}
+      # The runner passes its environment on to every job, so the docker
+      # CLI in workflow steps talks to the sidecar, never to the host.
+      DOCKER_HOST: tcp://claude-dind:2375
     volumes:
       # Secrets: never baked into the image (see claude/Dockerfile), and
       # kept outside the repo checkout entirely -- SECRETS_DIR (set in
@@ -31,8 +39,13 @@ services:
       - runner-work:/home/runner/actions-runner/_work
     networks:
       - default
-      # gvinfra: shared resources and apps, by container name.
+      - claude-dind
+      # gvinfra: shared resources and apps, by container name. Only the
+      # runner joins it, never the dind sidecar: its unauthenticated API
+      # must stay private.
       - shared
+    depends_on:
+      - claude-dind
 
   deploy-docker-runner:
     profiles: ["deploy-docker"]
@@ -80,49 +93,19 @@ services:
       # gvinfra: shared resources and apps, by container name.
       - shared
 
-  # Runner for pipeline stages that build and test a branch in
-  # containers (runs-on: ionos-l1-test). Same as claude-runner plus the
-  # docker CLI, pointed at its own Docker-in-Docker sidecar below -- see
-  # spec/runner-claude-test.md.
-  claude-test-runner:
-    profiles: ["claude-test"]
-    build: ./claude-test
-    image: gallegovela-github-selfhosted-runners/claude-test-runner:latest
-    container_name: gh-runner-claude-test
-    restart: unless-stopped
-    # Same deregister chain as claude-runner.
-    stop_grace_period: 30s
-    environment:
-      GITHUB_ORG: ${GITHUB_ORG:?GITHUB_ORG is required}
-      GITHUB_APP_ID: ${GITHUB_APP_ID:?GITHUB_APP_ID is required}
-      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:?GITHUB_APP_INSTALLATION_ID is required}
-      GITHUB_APP_PRIVATE_KEY_PATH: /home/runner/secrets/github-app-private-key.pem
-      RUNNER_NAME: ${CLAUDE_TEST_RUNNER_NAME:-claude-test-runner-1}
-      RUNNER_LABELS: ${CLAUDE_TEST_RUNNER_LABELS:-ionos-l1-test}
-      # The runner passes its environment on to every job, so the docker
-      # CLI in workflow steps talks to the sidecar, never to the host.
-      DOCKER_HOST: tcp://claude-test-dind:2375
-    volumes:
-      - ${SECRETS_DIR:-/etc/github-selfhosted-runners/secrets}/github-app-private-key.pem:/home/runner/secrets/github-app-private-key.pem:ro
-      - runner-work-claude-test:/home/runner/actions-runner/_work
-    networks:
-      - claude-test
-      # gvinfra. Only the runner joins it, never the dind sidecar: its
-      # unauthenticated API must stay private.
-      - shared
-    depends_on:
-      - claude-test-dind
-
-  # Docker-in-Docker daemon used only by claude-test-runner. Privileged
+  # Docker-in-Docker daemon used only by claude-runner. Privileged
   # (dockerd needs it), plain TCP without TLS, reachable only on the
-  # private `claude-test` network below -- no published port, no other
-  # service attached. See spec/runner-claude-test.md for the trade-offs.
-  claude-test-dind:
-    profiles: ["claude-test"]
-    image: docker:${CLAUDE_TEST_DIND_VERSION:-28}-dind
-    container_name: gh-runner-claude-test-dind
+  # private `claude-dind` network below -- no published port, no other
+  # service attached. See spec/runner-claude.md for the trade-offs.
+  claude-dind:
+    profiles: ["claude"]
+    image: docker:${CLAUDE_DIND_VERSION:-28}-dind
+    container_name: gh-runner-claude-dind
     restart: unless-stopped
     privileged: true
+    # Caps dockerd plus everything built or run inside it, so a heavy
+    # build can't starve what else runs on the host.
+    mem_limit: ${CLAUDE_DIND_MEMORY:-2g}
     environment:
       # Empty: the image's entrypoint then listens on tcp://0.0.0.0:2375
       # without TLS (plus its local unix socket) and adds --tls=false
@@ -131,13 +114,13 @@ services:
     command:
       # Containers inside DinD inherit the outer network's MTU; a lower
       # value avoids stalled image pulls on hosts with MTU < 1500.
-      - --mtu=${CLAUDE_TEST_DIND_MTU:-1500}
+      - --mtu=${CLAUDE_DIND_MTU:-1500}
     volumes:
-      # Image layers and build cache, so test images rebuild fast across
-      # runs and container recreations.
-      - claude-test-dind-data:/var/lib/docker
+      # Image layers and build cache, so images rebuild fast across runs
+      # and container recreations.
+      - claude-dind-data:/var/lib/docker
     networks:
-      - claude-test
+      - claude-dind
 
   # ---------------------------------------------------------------------
   # Shared resources: services (not runners) available to every app
@@ -208,9 +191,9 @@ services:
       - shared
 
 networks:
-  # Private to the claude-test pair: the unauthenticated dind API on
+  # Private to the claude-runner/claude-dind pair: the unauthenticated dind API on
   # :2375 is never reachable from other runners.
-  claude-test:
+  claude-dind:
   # Network the shared resources live on. Fixed name (no compose project
   # prefix) so apps can declare it as `external: true, name: gvinfra` in
   # their own compose files.
@@ -220,8 +203,7 @@ networks:
 volumes:
   runner-work:
   runner-work-deploy-docker:
-  runner-work-claude-test:
-  claude-test-dind-data:
+  claude-dind-data:
   postgres-data:
   garage-meta:
   garage-data:

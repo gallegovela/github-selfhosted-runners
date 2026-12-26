@@ -1,23 +1,36 @@
 # Runner: claude
 
-Carpeta: `claude/`. Servicio en `docker-compose.yml`: `claude-runner`
-(profile `claude`, imagen `gallegovela-github-selfhosted-runners/claude-runner:latest`,
-contenedor `gh-runner-claude`).
+Carpeta: `claude/`. Servicios en `docker-compose.yml`: `claude-runner`
+(imagen `gallegovela-github-selfhosted-runners/claude-runner:latest`,
+contenedor `gh-runner-claude`) y su contenedor auxiliar `claude-dind`
+(imagen `docker:<versión>-dind`, contenedor `gh-runner-claude-dind`). Los
+dos con el profile `claude`.
 
 ## Propósito
 
-Atiende la pipeline de issues por labels definida en
-`.github/workflows/issue-pipeline.yml` (ver "Pipeline de issues dirigida
-por labels" en `CLAUDE.md`). Se registra contra la organización con el
-label `ionosL1`, y los jobs de esa pipeline lo reclaman con
-`runs-on: ionos-l1-claude`.
+Atiende etapas de pipelines que ejecutan la CLI de `claude`, que
+**construyen y prueban una rama en contenedores**, o ambas cosas. Es el
+mismo runner en todos los servidores: el papel de cada uno lo decide el
+label de su `.env`, no la imagen.
 
-Es deliberadamente minimal: solo lleva lo que esa pipeline necesita
-(`git`, `gh`, la CLI de `claude`), no el toolchain propio de
-ningún proyecto consumidor (Python/Node/Docker...). Si una etapa futura
-necesitara compilar o testear el código de un repo concreto, esas
-herramientas se añadirían a este Dockerfile entonces, no de forma
-preventiva.
+| Servidor                 | Nombre y label    | Uso                              |
+| ------------------------ | ----------------- | -------------------------------- |
+| Producción y compilación | `ionos-l1-claude` | Agentes de desarrollo, builds    |
+| Pruebas                  | `ionos-l1-test`   | Entornos de prueba               |
+
+En un servidor donde ningún workflow invoque a `claude`, tener la CLI
+instalada solo ocupa disco. Cada runner ejecuta un job a la vez.
+
+Consumidores conocidos:
+
+- `.github/workflows/issue-pipeline.yml` de este repo
+  (`runs-on: ionos-l1-claude`).
+- `generic-data-collector`, cuya pipeline levanta con `docker compose` la
+  rama completa (la app, PostgreSQL, MinIO y Mailpit) más un contenedor
+  de pruebas con lint, tests, build y Playwright.
+
+No lleva Python ni Node: Node lo instalan los workflows con
+`actions/setup-node`, que lo deja en la caché del volumen `_work`.
 
 ## Imagen (`claude/Dockerfile`)
 
@@ -27,6 +40,12 @@ preventiva.
   `cli.github.com`, no el paquete empaquetado por Ubuntu -- el workflow
   depende de comportamiento reciente de `gh` que el paquete de Ubuntu no
   trae.
+- `docker-ce-cli`, `docker-buildx-plugin` y `docker-compose-plugin`,
+  desde el repositorio APT oficial de Docker. El plugin de Compose tiene
+  que ser 2.24.4 o posterior, porque los entornos de prueba de los
+  consumidores usan `ports: !reset []`. **Sin `dockerd` y sin el socket
+  del host**: el cliente habla con `claude-dind` por TCP (`DOCKER_HOST`),
+  así que `runner` tampoco necesita el grupo `docker`.
 - El binario del runner de GitHub Actions (`actions-runner`) se descarga
   fijado por versión y verificado por `sha256sum` (`RUNNER_VERSION`,
   `RUNNER_SHA256`, `RUNNER_ARCH` como `ARG` en el Dockerfile).
@@ -92,16 +111,22 @@ Requeridas (sin default, `docker-compose.yml` falla si faltan):
 - `GITHUB_ORG`
 - `GITHUB_APP_ID`
 - `GITHUB_APP_INSTALLATION_ID`
+- `RUNNER_NAME`: único en la organización. El registro usa `--replace`,
+  así que dos servidores con el mismo nombre se quitarían el registro;
+  por eso no tiene default.
+- `RUNNER_LABELS`: decide qué jobs atiende este servidor.
 
 Con default en `docker-compose.yml`:
 
-- `RUNNER_NAME` (default `claude-runner-1`)
-- `RUNNER_LABELS` (default `ionosL1`)
+- `CLAUDE_DIND_MEMORY` (default `2g`)
+- `CLAUDE_DIND_VERSION` (default `28`)
+- `CLAUDE_DIND_MTU` (default `1500`)
 
 Fijada por el propio `docker-compose.yml` (no configurable por `.env`):
 
 - `GITHUB_APP_PRIVATE_KEY_PATH=/home/runner/secrets/github-app-private-key.pem`
   (ruta *dentro* del contenedor donde se monta el `.pem`).
+- `DOCKER_HOST=tcp://claude-dind:2375`
 
 ## Secretos y volúmenes
 
@@ -125,18 +150,106 @@ issues dirigida por labels" en `CLAUDE.md`.
 
 Además, un volumen nombrado `runner-work` se monta en
 `actions-runner/_work`, para que la caché de checkout/tools no se pierda
-en cada recreación del contenedor.
+en cada recreación del contenedor, y `claude-dind-data` en
+`/var/lib/docker` del contenedor DinD.
+
+## Docker-in-Docker (`claude-dind`)
+
+- `docker:<versión>-dind` con `privileged: true` (dockerd no arranca sin
+  él). La versión mayor se fija con `CLAUDE_DIND_VERSION`.
+- **Límite de memoria** (`CLAUDE_DIND_MEMORY`, 2 GB por defecto): cubre a
+  dockerd y a todo lo que se construye o ejecuta dentro. Evita que una
+  compilación pesada deje sin memoria a los servicios desplegados en el
+  mismo servidor; si se supera, muere un proceso de dentro del DinD y
+  falla el job. No limita lo que corre en el propio `claude-runner`
+  (la CLI de `claude`, o Node instalado por un workflow).
+- `DOCKER_TLS_CERTDIR=""`: escucha en `tcp://0.0.0.0:2375` **sin TLS ni
+  autenticación**. Por eso comparte con el runner una red privada,
+  `claude-dind`, a la que no se conecta ningún otro servicio, y el puerto
+  no se publica en el host.
+- `/var/lib/docker` en el volumen `claude-dind-data`: las capas de imagen
+  y la caché de build sobreviven entre ejecuciones y recreaciones.
+- `--mtu` (`CLAUDE_DIND_MTU`, 1500 por defecto): si la red del servidor
+  tiene una MTU menor, las descargas dentro de los contenedores pueden
+  quedarse colgadas; en ese caso, bajarla (por ejemplo a 1400).
+
+El runner pasa su entorno a cada job, así que cualquier `docker` o
+`docker compose` de un workflow usa este daemon sin configuración
+adicional.
 
 ## Redes
 
-Está en la red por defecto del compose y en `gvinfra` (clave `shared` en
-`docker-compose.yml`), así que los steps de un job alcanzan por nombre de
-contenedor los recursos compartidos (`shared-postgres:5432`,
-`shared-garage:3900`) y las apps conectadas a esa red. Solo da acceso de
-red: las credenciales las aporta cada workflow.
+`claude-runner` está en la red por defecto del compose, en `claude-dind`
+(para hablar con el DinD) y en `gvinfra` (clave `shared` en
+`docker-compose.yml`), donde alcanza por nombre los recursos compartidos
+(`shared-postgres:5432`, `shared-garage:3900`) y las apps conectadas a
+esa red. Solo da acceso de red: las credenciales las aporta cada
+workflow.
+
+`claude-dind` **no** se conecta a `gvinfra`: expondría su API sin
+autenticación (root en un contenedor privilegiado) a todas las apps. Por
+eso los contenedores que corren dentro del DinD no resuelven los nombres
+de `gvinfra`; solo los steps que corren en el propio runner.
+
+Contrapartida: los agentes tienen alcance de red a los servicios
+desplegados. Lo que los protege es la credencial de cada uno, así que no
+debe haber servicios sin autenticación en `gvinfra`.
+
+## Decisión de diseño: DinD y no el socket del host
+
+Al contrario que `deploy-docker` (ver `spec/runner-deploy-docker.md`),
+este runner **no** monta `/var/run/docker.sock`:
+
+- Lo que se levanta aquí es efímero (compilaciones y entornos de prueba
+  por rama, que el workflow borra al terminar): no tiene que sobrevivir
+  al runner, que era el motivo de usar el Docker del host allí.
+- Los agentes ejecutan comandos con amplios permisos. Con el socket del
+  host, un error o un `docker compose down -v` con el nombre de proyecto
+  equivocado podría parar o borrar los contenedores desplegados en el
+  mismo servidor. Con DinD solo ven su propio daemon.
+- Sin bind mounts compartidos: los consumidores envían el contexto de
+  build al daemon y no montan carpetas del workspace en los contenedores,
+  así que las rutas no tienen que coincidir dentro y fuera.
+
+Límite de este aislamiento: un contenedor `privileged` no es una barrera
+de seguridad frente a código malicioso (desde dentro de DinD se puede
+llegar al host). Protege de errores, no de un atacante, y en el servidor
+de producción convive con lo desplegado. Si hiciera falta más, la opción
+es ejecutar `claude-dind` con el runtime Sysbox (`runtime: sysbox-runc`,
+sin `privileged`), que hay que instalar antes en el servidor.
+
+## Imágenes que no se pueden descargar
+
+DinD descarga sus imágenes por su cuenta: no ve las que ya tiene el
+Docker del host. Si un consumidor usa una imagen que ya no se publica
+(caso de `minio/minio`, retirada de Docker Hub y quay.io), se copia desde
+el Docker del host, una vez y cada vez que se borre `claude-dind-data`:
+
+```bash
+docker save minio/minio:latest | docker exec -i gh-runner-claude-dind docker load
+```
+
+## Mantenimiento
+
+La caché de build de DinD crece con cada rama (los consumidores borran
+sus contenedores, volúmenes e imágenes al terminar, pero no la caché).
+Para limpiarla, a mano o desde el cron del host:
+
+```bash
+docker exec gh-runner-claude-dind docker builder prune -af --filter until=168h
+```
+
+Las imágenes sin usar se borran con `docker image prune -af --filter
+until=168h` dentro del mismo contenedor. Ese comando también puede borrar
+las imágenes cargadas a mano (el filtro mira la fecha de creación de la
+imagen, no la de carga), así que después hay que volver a cargarlas; por
+eso conviene no programarlo. Borrar el volumen `claude-dind-data` también
+es seguro, con la misma salvedad.
 
 ## Referencia cruzada
 
 - Workflow que consume este runner: `.github/workflows/issue-pipeline.yml`.
+- El otro runner con Docker, y por qué allí sí se usa el socket del
+  host: `spec/runner-deploy-docker.md`.
 - Convenciones generales de runners y de la pipeline de issues:
   `CLAUDE.md`.

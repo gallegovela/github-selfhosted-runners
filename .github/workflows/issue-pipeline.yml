@@ -1,7 +1,7 @@
 name: Issue pipeline
 
 # Label-gated stages, each running the local `claude` CLI on the
-# ionosL1 self-hosted runner, authenticated via CLAUDE_CODE_OAUTH_TOKEN
+# ionos-l1-claude self-hosted runner, authenticated via CLAUDE_CODE_OAUTH_TOKEN
 # (a long-lived token from `claude setup-token`, stored as an
 # organization secret) -- not the anthropics/claude-code-action
 # marketplace action, which would need a redundant second auth path,

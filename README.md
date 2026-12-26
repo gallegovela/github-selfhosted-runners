@@ -2,7 +2,7 @@
 
 Runners de GitHub Actions **autoalojados** (self-hosted) para la
 organización [`gallegovela`](https://github.com/gallegovela), pensados
-para desplegarse todos juntos en una única máquina mediante Docker.
+para desplegarse mediante Docker en uno o varios servidores.
 
 Cada runner es un contenedor Docker independiente, se registra contra la
 **organización** (no contra un repo concreto) usando una GitHub App, y
@@ -46,10 +46,15 @@ Un único `docker-compose.yml` en la raíz define todos los servicios
 `Dockerfile` y `entrypoint.sh`, usado como build context por el servicio
 correspondiente:
 
-- [`claude/`](claude/) — runner para el workflow
-  [`.github/workflows/issue-pipeline.yml`](.github/workflows/issue-pipeline.yml)
-  (label `ionosL1`). Incluye `git`, `gh` y la CLI de `claude`.
-  Detalle completo en [`spec/runner-claude.md`](spec/runner-claude.md).
+- [`claude/`](claude/) — runner para etapas que ejecutan `claude` o que
+  construyen y prueban una rama en contenedores, entre ellas las de
+  [`.github/workflows/issue-pipeline.yml`](.github/workflows/issue-pipeline.yml).
+  Incluye `git`, `gh`, la CLI de `claude` y el cliente `docker`,
+  conectado a un `dockerd` propio (servicio `claude-dind`,
+  Docker-in-Docker) aislado del Docker del host. Se despliega igual en
+  todos los servidores y su label decide el papel de cada uno (ver
+  ["Varios servidores"](#varios-servidores)). Detalle completo en
+  [`spec/runner-claude.md`](spec/runner-claude.md).
 - [`deploy-docker/`](deploy-docker/) — runner genérico de despliegue
   (label `deployDocker`), consumido por los pipelines de otras apps de
   la organización, no por ningún workflow de este repo. Incluye el
@@ -57,13 +62,6 @@ correspondiente:
   montado, Docker-outside-of-Docker) pero no decide qué se despliega.
   Detalle completo en
   [`spec/runner-deploy-docker.md`](spec/runner-deploy-docker.md).
-- [`claude-test/`](claude-test/) — runner para las etapas de una
-  pipeline de issues que, además de ejecutar `claude`, construyen y
-  prueban la rama en contenedores (label `ionos-l1-test`). Lleva lo
-  mismo que `claude/` más el cliente `docker`, conectado a un `dockerd`
-  propio (servicio `claude-test-dind`, Docker-in-Docker), aislado del
-  Docker del host y de lo que despliega `deploy-docker`. Detalle
-  completo en [`spec/runner-claude-test.md`](spec/runner-claude-test.md).
 
 Y los recursos compartidos (ver más abajo):
 
@@ -84,7 +82,7 @@ Las convenciones completas para esto viven en [`CLAUDE.md`](CLAUDE.md).
 
 ```bash
 cp .env.example .env
-# editar .env: GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, COMPOSE_PROFILES...
+# editar .env: GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, RUNNER_NAME, RUNNER_LABELS...
 # crear $SECRETS_DIR y colocar ahí los secretos de cada runner (ver más abajo)
 docker compose up -d
 ```
@@ -106,6 +104,19 @@ docker compose up -d
 
 levanta únicamente los servicios cuyo profile esté en `COMPOSE_PROFILES`.
 
+### Varios servidores
+
+El mismo runner `claude` se despliega en cada servidor; solo cambia su
+`.env`:
+
+| Servidor                  | `RUNNER_NAME` / `RUNNER_LABELS` | `CLAUDE_DIND_MEMORY`   |
+| ------------------------- | ------------------------------- | ---------------------- |
+| Producción y compilación  | `ionos-l1-claude`               | `2g` (por defecto)     |
+| Pruebas                   | `ionos-l1-test`                 | según la RAM que tenga |
+
+`RUNNER_NAME` no puede repetirse entre servidores: el segundo en arrancar
+le quitaría el registro al primero.
+
 ## Registro contra la organización
 
 Los runners se autentican como una GitHub App (no con un token de
@@ -125,7 +136,9 @@ Variables de entorno requeridas por runner:
 - `GITHUB_APP_ID`
 - `GITHUB_APP_INSTALLATION_ID`
 - `GITHUB_APP_PRIVATE_KEY_PATH` (ruta a la `.pem`, montada como volumen)
-- `RUNNER_NAME` / `RUNNER_LABELS` (opcionales)
+- `RUNNER_NAME` / `RUNNER_LABELS` (en `.env`, obligatorias para
+  `claude-runner`; `deploy-docker-runner` usa las suyas, con valor por
+  defecto)
 
 ## Estado y secretos
 

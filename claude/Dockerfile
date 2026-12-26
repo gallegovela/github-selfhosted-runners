@@ -1,8 +1,13 @@
-# Self-hosted GitHub Actions runner image for .github/workflows/issue-pipeline.yml
-# (runs-on: ionosL1). Minimal on purpose -- decided: only what that
-# workflow's own steps need (git, gh, claude); not this repo's own
-# toolchain (Python/Node/Docker). If a pipeline stage ever needs those
-# to actually build/test weather-ingest, add them then, not preemptively.
+# Self-hosted GitHub Actions runner image for pipeline stages that run
+# Claude and/or build and test a branch in containers. The same image is
+# deployed on every server; what each one is for (development/build,
+# tests...) is decided by RUNNER_NAME/RUNNER_LABELS in that server's .env
+# -- see spec/runner-claude.md.
+#
+# Carries the docker CLI but no dockerd and no host socket: the CLI talks
+# to the `claude-dind` sidecar (Docker-in-Docker) through DOCKER_HOST, set
+# in docker-compose.yml, isolated from the host's dockerd and from
+# whatever the deploy-docker runner has deployed there.
 #
 # State that must come in as a volume, never baked into this image:
 #   - the GitHub App private key (.pem) the entrypoint uses to register
@@ -38,6 +43,20 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends gh \
+    && rm -rf /var/lib/apt/lists/*
+
+# docker CLI + buildx + compose plugin from Docker's own official apt repo
+# (same source as deploy-docker/Dockerfile). The compose plugin must be
+# >= 2.24.4: consumer test stacks use `ports: !reset []`. No `docker`
+# group needed: the daemon is reached over TCP, not through a socket.
+RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+      > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      docker-ce-cli \
+      docker-buildx-plugin \
+      docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/*
 
 # The runner refuses to configure/run as root -- deliberately not

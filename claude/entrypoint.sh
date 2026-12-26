@@ -15,6 +15,10 @@ set -euo pipefail
 : "${GITHUB_APP_ID:?GITHUB_APP_ID is required}"
 : "${GITHUB_APP_INSTALLATION_ID:?GITHUB_APP_INSTALLATION_ID is required}"
 : "${GITHUB_APP_PRIVATE_KEY_PATH:?GITHUB_APP_PRIVATE_KEY_PATH is required (mount the GitHub App private key here)}"
+# No defaults: `--replace` below means two servers sharing a name would
+# steal each other's registration, and the labels decide the server's role.
+: "${RUNNER_NAME:?RUNNER_NAME is required (unique per server)}"
+: "${RUNNER_LABELS:?RUNNER_LABELS is required}"
 
 base64url() {
   base64 | tr -d '=' | tr '/+' '_-' | tr -d '\n'
@@ -51,8 +55,8 @@ register() {
   ./config.sh \
     --url "https://github.com/${GITHUB_ORG}" \
     --token "$reg_token" \
-    --name "${RUNNER_NAME:-$(hostname)}" \
-    --labels "${RUNNER_LABELS:-ionosL1}" \
+    --name "$RUNNER_NAME" \
+    --labels "$RUNNER_LABELS" \
     --unattended --replace
 }
 
