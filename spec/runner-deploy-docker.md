@@ -163,7 +163,7 @@ Fijada por el propio `docker-compose.yml` (no configurable por `.env`):
 
 ## Redes
 
-Está en la red por defecto del compose y en `gvinfra` (clave `shared` en
+Está en la red por defecto del compose y en `gvinfra` (clave `gvinfra` en
 `docker-compose.yml`), así que los steps de un job alcanzan por nombre de
 contenedor los recursos compartidos (`shared-postgres:5432`,
 `shared-garage:3900`) y las apps conectadas a esa red. Solo da acceso de

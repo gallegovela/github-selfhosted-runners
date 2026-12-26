@@ -180,7 +180,7 @@ adicional.
 ## Redes
 
 `claude-runner` está en la red por defecto del compose, en `claude-dind`
-(para hablar con el DinD) y en `gvinfra` (clave `shared` en
+(para hablar con el DinD) y en `gvinfra` (clave `gvinfra` en
 `docker-compose.yml`), donde alcanza por nombre los recursos compartidos
 (`shared-postgres:5432`, `shared-garage:3900`) y las apps conectadas a
 esa red. Solo da acceso de red: las credenciales las aporta cada

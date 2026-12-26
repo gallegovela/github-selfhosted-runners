@@ -43,7 +43,7 @@ services:
       # gvinfra: shared resources and apps, by container name. Only the
       # runner joins it, never the dind sidecar: its unauthenticated API
       # must stay private.
-      - shared
+      - gvinfra
     depends_on:
       - claude-dind
 
@@ -91,7 +91,7 @@ services:
     networks:
       - default
       # gvinfra: shared resources and apps, by container name.
-      - shared
+      - gvinfra
 
   # Docker-in-Docker daemon used only by claude-runner. Privileged
   # (dockerd needs it), plain TCP without TLS, reachable only on the
@@ -159,7 +159,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - shared
+      - gvinfra
 
   # S3-compatible object storage shared by all apps (Garage, single
   # node), one bucket + access key per app (garage/create-app-bucket.sh).
@@ -188,7 +188,7 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - shared
+      - gvinfra
 
 networks:
   # Private to the claude-runner/claude-dind pair: the unauthenticated dind API on
@@ -197,7 +197,9 @@ networks:
   # Network the shared resources live on. Fixed name (no compose project
   # prefix) so apps can declare it as `external: true, name: gvinfra` in
   # their own compose files.
-  shared:
+  # The key must match the name: Compose v1 labels the network with its
+  # name and v2 checks that label against the key.
+  gvinfra:
     name: gvinfra
 
 volumes:

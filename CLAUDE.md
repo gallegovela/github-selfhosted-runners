@@ -100,8 +100,8 @@ con estas diferencias:
    en marcha). Si la imagen oficial basta, **no** se crea `Dockerfile`
    -- se usa esa imagen con la versión fijada por variable en `.env`.
 2. Servicio en `docker-compose.yml` con `profiles: ["<recurso>"]`,
-   `container_name: shared-<recurso>` y conectado a la red `shared`
-   (nombre fijo `gvinfra`). Los puertos que se publiquen en
+   `container_name: shared-<recurso>` y conectado a la red `gvinfra`
+   (nombre fijo; la clave en el compose debe coincidir con él). Los puertos que se publiquen en
    el host van solo a `127.0.0.1`.
 3. `spec/resource-<recurso>.md`, con el mismo nivel de detalle que los
    de runners (imagen, configuración, secretos, volúmenes, decisiones).
