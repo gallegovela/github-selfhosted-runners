@@ -201,10 +201,10 @@ networks:
   # :2375 is never reachable from other runners.
   claude-test:
   # Network the shared resources live on. Fixed name (no compose project
-  # prefix) so apps can declare it as `external: true, name:
-  # gallegovela-shared` in their own compose files.
+  # prefix) so apps can declare it as `external: true, name: gvinfra` in their own compose files.
+  # gvinfra` in their own compose files.
   shared:
-    name: gallegovela-shared
+    name: gvinfra
 
 volumes:
   runner-work:
