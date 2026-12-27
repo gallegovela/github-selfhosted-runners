@@ -16,11 +16,25 @@
 #   - DEPLOY_DIR, bind-mounted 1:1 (same path inside and outside the
 #     container) -- see spec/runner-deploy-docker.md
 
-FROM ubuntu:24.04
-
-ARG RUNNER_VERSION=2.336.0
-ARG RUNNER_SHA256=04cf0be1aff4c3ec3554466c39124ca250e3effd8873bb7e8d68535aa9505d5d
+# Resolves the latest actions/runner release at build time: GitHub stops
+# sending jobs to runners that fall too far behind, so a pinned version
+# would expire. ADD re-fetches this URL on every build, and the main stage
+# copies only the resulting URL + checksum, so its cache is invalidated
+# just when there is a new release.
+FROM ubuntu:24.04 AS runner-release
 ARG RUNNER_ARCH=x64
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+    && rm -rf /var/lib/apt/lists/*
+ADD https://api.github.com/repos/actions/runner/releases/latest /release.json
+# Fails the build if the asset or its published sha256 is missing.
+RUN jq -er --arg arch "$RUNNER_ARCH" \
+      '(.tag_name | ltrimstr("v")) as $v \
+       | .assets[] | select(.name == "actions-runner-linux-\($arch)-\($v).tar.gz") \
+       | select((.digest // "") | startswith("sha256:")) \
+       | "RUNNER_URL=\(.browser_download_url)\nRUNNER_SHA256=\(.digest | ltrimstr("sha256:"))"' \
+      /release.json > /runner-release.env
+
+FROM ubuntu:24.04
 
 # GID of the `docker` group on the host, so `runner` (uid 1001 below)
 # can use the socket bind-mounted at /var/run/docker.sock. Varies per
@@ -68,8 +82,9 @@ WORKDIR /home/runner
 # app desplegada; ver spec/runner-deploy-docker.md (issue #3).
 RUN git config --global --add safe.directory '*'
 
-RUN curl -fsSL -o actions-runner.tar.gz \
-      "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
+COPY --from=runner-release /runner-release.env /tmp/runner-release.env
+RUN . /tmp/runner-release.env \
+    && curl -fsSL -o actions-runner.tar.gz "$RUNNER_URL" \
     && echo "${RUNNER_SHA256}  actions-runner.tar.gz" | sha256sum -c - \
     && mkdir actions-runner && tar xzf actions-runner.tar.gz -C actions-runner \
     && rm actions-runner.tar.gz

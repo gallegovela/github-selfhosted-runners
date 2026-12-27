@@ -33,8 +33,9 @@ concreta.
   Docker" más abajo. Sin `gh`, salvo que algún workflow consumidor lo
   necesite (no es una dependencia de este runner en sí).
 - El binario del runner de GitHub Actions (`actions-runner`) se descarga
-  fijado por versión y verificado por `sha256sum`, igual que en
-  `claude/Dockerfile`.
+  en su última versión publicada en el momento del build y se verifica
+  por `sha256sum`, igual que en `claude/Dockerfile` (el porqué y cómo
+  actualizarla, en `spec/runner-claude.md`).
 - Usuario no root: se crea el usuario `runner`, con el mismo
   razonamiento que en `claude/Dockerfile` (el runner de Actions rechaza
   ejecutarse como root). Además de su uid/gid propios, este usuario debe

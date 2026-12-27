@@ -47,9 +47,20 @@ No lleva Python ni Node: Node lo instalan los workflows con
   del host**: el cliente habla con `claude-dind` por un socket propio
   (`DOCKER_HOST`) que pertenece al gid 1001, así que `runner` tampoco
   necesita el grupo `docker`.
-- El binario del runner de GitHub Actions (`actions-runner`) se descarga
-  fijado por versión y verificado por `sha256sum` (`RUNNER_VERSION`,
-  `RUNNER_SHA256`, `RUNNER_ARCH` como `ARG` en el Dockerfile).
+- El binario del runner de GitHub Actions (`actions-runner`) es siempre
+  **la última versión publicada en el momento del build**, verificada con
+  el sha256 que publica GitHub en la propia release (`RUNNER_ARCH` es un
+  `ARG` del Dockerfile). No se fija la versión porque GitHub deja de
+  enviar jobs a un runner que no se actualiza en 63 días desde que sale
+  una nueva.
+  - La resuelve la etapa `runner-release` del Dockerfile, que consulta la
+    API de GitHub en cada build. La caché solo se invalida si hay versión
+    nueva; no hace falta `--no-cache`.
+  - `docker compose up -d` no reconstruye una imagen que ya existe: para
+    actualizarla, `docker compose build claude-runner` y después
+    `docker compose up -d claude-runner`.
+  - Entre builds, el runner se actualiza solo dentro del contenedor (no se
+    usa `--disableupdate`), pero eso se pierde al recrearlo.
 - CLI de `claude` instalada de forma nativa vía
   `curl -fsSL https://claude.ai/install.sh | bash`, que la deja en
   `~/.local/bin` (añadido al `PATH`).
