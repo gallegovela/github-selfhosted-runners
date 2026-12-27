@@ -149,6 +149,17 @@ secreto de repo `GH_TOKEN` (un PAT) -- no con el `GITHUB_TOKEN`
 efímero de cada job ni con una deploy key estática -- ver "Pipeline de
 issues dirigida por labels" en `CLAUDE.md`.
 
+También monta la configuración del servidor, en la misma ruta dentro y
+fuera del contenedor:
+
+- `/etc/gvinfra/configs` -> `/etc/gvinfra/configs` (`:ro`)
+
+Los ficheros deben ser legibles por el uid `1001`. Los jobs pueden
+leerlos, así que ahí no van secretos. Solo se monta en `claude-runner`,
+no en `claude-dind`: un bind mount de esa ruta en un contenedor lanzado
+desde un job no vería estos ficheros. Si el directorio no existe en el
+host, Docker lo crea vacío y propiedad de root.
+
 Además, un volumen nombrado `runner-work` se monta en
 `actions-runner/_work`, para que la caché de checkout/tools no se pierda
 en cada recreación del contenedor, y `claude-dind-data` en
