@@ -100,6 +100,27 @@ el mismo secreto si se repite (Garage lo guarda y lo muestra con
 `key info --show-secret`). Llamarlo con otro `[bucket]` para la misma
 app le da acceso a un bucket adicional con la misma clave.
 
+## Baja de una app: `garage/drop-app-bucket.sh`
+
+```
+garage/drop-app-bucket.sh <app> [bucket]
+```
+
+Inverso del alta: borra el bucket (por defecto `<app>`) **con todos sus
+objetos** y la clave `<app>`. Es **irreversible y no hace copia**.
+
+Muestra el número de objetos, el tamaño y las claves con acceso, y exige
+teclear el nombre del bucket para confirmar. La clave se conserva si aún
+tiene acceso a otros buckets. Si solo existe el bucket o solo la clave,
+borra lo que haya. Se niega si la clave `<app>` existe pero no tiene
+acceso al bucket (sería de otra app) o si el bucket tiene más alias.
+
+Garage solo borra buckets vacíos y su CLI no sabe borrar objetos, así que
+el script los elimina con un contenedor `rclone` de un solo uso en la red
+`gvinfra` (la imagen se descarga la primera vez) y una clave temporal que
+borra al terminar. Conviene parar antes la app: si sube algo durante el
+proceso, el borrado del bucket falla y hay que repetir el comando.
+
 ## Variables de entorno (`.env`)
 
 Opcionales, con default en `docker-compose.yml`:

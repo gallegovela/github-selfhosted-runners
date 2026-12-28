@@ -245,6 +245,14 @@ postgres/create-app-db.sh mi_app
 garage/create-app-bucket.sh mi-app
 ```
 
+Para dar de baja una app (borra sus datos y su credencial; irreversible,
+pide confirmación):
+
+```
+postgres/drop-app-db.sh mi_app
+garage/drop-app-bucket.sh mi-app
+```
+
 En el `docker-compose.yml` de la app:
 
 ```yaml

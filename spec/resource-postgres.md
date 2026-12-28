@@ -85,6 +85,27 @@ de Postgres sin comillas). Si el rol ya existe el script falla, en vez
 de resetear la contraseña de una app en producción; para rotarla, hacer
 `ALTER ROLE ... PASSWORD` a mano.
 
+## Baja de una app: `postgres/drop-app-db.sh`
+
+```
+postgres/drop-app-db.sh <app>
+```
+
+Inverso del alta: borra la base de datos `<app>` y el rol `<app>`. Es
+**irreversible y no hace copia**; si los datos importan, volcarlos antes:
+
+```
+docker compose exec -T postgres pg_dump -U postgres -Fc <app> > <app>.dump
+```
+
+Muestra el tamaño y las conexiones abiertas, y exige teclear de nuevo el
+nombre para confirmar. Cierra las conexiones abiertas
+(`DROP DATABASE ... WITH (FORCE)`), así que conviene parar antes la app.
+Rechaza `postgres`, `template0` y `template1`. Si solo existe la base de
+datos o solo el rol, borra lo que haya. Si el rol posee objetos en otra
+base de datos, Postgres se niega a borrarlo y el script falla, con la
+base de datos `<app>` ya borrada.
+
 ## Variables de entorno (`.env`)
 
 Opcionales, con default en `docker-compose.yml`:
