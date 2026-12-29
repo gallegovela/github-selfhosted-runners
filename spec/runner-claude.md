@@ -229,7 +229,9 @@ declare como `external: true` funcione aquí sin cambios. Detalles:
   `shared-postgres` se resolvería a una IP que dentro es de otro
   contenedor y la conexión fallaría con `ECONNREFUSED`. Como la red se
   guarda en `claude-dind-data`, el healthcheck sustituye la que tenga
-  otra subred. Si el servidor ya usa esos rangos (`ip route`), hay que
+  otra subred: desconecta sus contenedores (una red en uso no se puede
+  borrar), la recrea y los vuelve a conectar con sus alias, con un corte
+  de red de unos segundos. Si el servidor ya usa esos rangos (`ip route`), hay que
   cambiarlos en `docker-compose.yml`.
 - La conexión es de salida: las apps del host no ven por nombre los
   contenedores del DinD, aunque sí los puertos que estos publiquen, en

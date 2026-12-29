@@ -138,14 +138,33 @@ services:
       # plain bridge: names it doesn't know are resolved, and traffic
       # routed, through the real gvinfra this container is on.
       # The network is kept in claude-dind-data, so one left with another
-      # subnet (possibly the real gvinfra's) is replaced.
+      # subnet (possibly the real gvinfra's) is replaced. A network in use
+      # can't be removed, so its containers are disconnected first and
+      # reconnected, with their aliases, afterwards -- even if replacing
+      # it fails. `$$` is Compose's escape for `$`.
       test:
         - CMD-SHELL
-        - >-
-          docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' gvinfra 2>/dev/null | grep -qxF 10.251.0.0/24
-          || { docker network rm gvinfra >/dev/null 2>&1; docker network create --subnet 10.251.0.0/24 gvinfra; }
+        - |
+          subnet=10.251.0.0/24
+          current=$$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' gvinfra 2>/dev/null)
+          [ "$$current" = "$$subnet" ] && exit 0
+          docker info >/dev/null || exit 1
+          reconnect=
+          if [ -n "$$current" ]; then
+            for c in $$(docker ps -aq --filter network=gvinfra); do
+              aliases=$$(docker inspect -f '{{range (index .NetworkSettings.Networks "gvinfra").Aliases}}--alias {{.}} {{end}}' $$c)
+              reconnect="$$reconnect docker network connect $$aliases gvinfra $$c;"
+              docker network disconnect gvinfra $$c
+            done
+            docker network rm gvinfra
+          fi
+          docker network create --subnet $$subnet gvinfra
+          status=$$?
+          eval "$$reconnect"
+          exit $$status
       interval: 10s
-      timeout: 5s
+      # Generous: being killed halfway would leave containers disconnected.
+      timeout: 60s
       retries: 6
     volumes:
       # Image layers and build cache, so images rebuild fast across runs
