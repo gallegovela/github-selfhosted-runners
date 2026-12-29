@@ -128,12 +128,22 @@ services:
       # include ndots:0; with an explicit ndots, dockerd won't forward
       # dotless names, so shared-postgres & co. wouldn't resolve inside.
       - --dns-opt=edns0
+      # Networks created inside get addresses the host's networks (172.x)
+      # don't use; with overlapping ones, shared-postgres would resolve to
+      # an address that is local in here, and connections be refused.
+      - --default-address-pool=base=10.250.0.0/16,size=24
     healthcheck:
       # Also (re)creates a network named gvinfra inside this daemon, so a
       # compose file declaring it as external works here unchanged. It's a
       # plain bridge: names it doesn't know are resolved, and traffic
       # routed, through the real gvinfra this container is on.
-      test: ["CMD-SHELL", "docker network inspect gvinfra >/dev/null 2>&1 || docker network create gvinfra"]
+      # The network is kept in claude-dind-data, so one left with another
+      # subnet (possibly the real gvinfra's) is replaced.
+      test:
+        - CMD-SHELL
+        - >-
+          docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' gvinfra 2>/dev/null | grep -qxF 10.251.0.0/24
+          || { docker network rm gvinfra >/dev/null 2>&1; docker network create --subnet 10.251.0.0/24 gvinfra; }
       interval: 10s
       timeout: 5s
       retries: 6
